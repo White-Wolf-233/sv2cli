@@ -7,11 +7,16 @@ sv2cli render song.svp --stems -o stems --bit-depth 24
 ```
 
 The native backend uses the [direct VST3 transport](../native/README.md) to load
-the installed **Synthesizer V Studio 2 Plugin.vst3**. Build `native/` and set
-`SV2CLI_NATIVE_HOST` or profile `native_host` to its shared library. Source
+the installed **Synthesizer V Studio 2 Plugin.vst3**. Use the repository's
+[optional prebuilt Windows x64 DLL](../native/README.md#optional-prebuilt-windows-host)
+or build the host from source. Set `SV2CLI_NATIVE_HOST` or the profile's
+`native_host` to the shared library. Source
 checkouts also discover a library in `native/`, `native/build/Release/` or
-`native/build/`. Portable packages discover their adjacent `runtime/` library. It obtains
-the public JUCE state, replaces only the project envelope and preserves opaque
+`native/build/`. Portable packages discover their adjacent `runtime/` library.
+Installed packages also search `native/` beside `doctor.configPath`. To reuse
+an existing host across Python installations, copy it there and save its absolute
+path as the profile's `native_host`. The transport obtains the public JUCE
+state, replaces only the project envelope and preserves opaque
 bytes. Python verifies the loaded score before allowing playback. No engine
 binary inspection, engine patching or UI automation is used.
 

@@ -6,10 +6,10 @@ A reusable CLI for **Synthesizer V Studio 2** projects: inspect and repair SVP f
 
 For agent-assisted production, use the separate [sv2cli-production skill](https://github.com/White-Wolf-233/sv2cli-skill). It covers measured timing, dynamics, score protection, overwrite choices and delivery.
 
-Project tools are dependency-free and work on Windows, macOS, and Linux. Native
-rendering uses a separately built direct VST3 host and its message loop. A
-licensed plugin and activated voice are required. No screenshot recognition,
-mouse coordinates or keyboard automation is used.
+Project tools are dependency-free and work on Windows, macOS, and Linux.
+For native rendering, the repository includes an optional prebuilt
+[Windows x64 VST3 host](native/README.md#optional-prebuilt-windows-host).
+Rendering also uses an installed Synthesizer V VST3 plugin and an activated voice.
 
 ```sh
 git clone https://github.com/White-Wolf-233/sv2cli.git
@@ -18,7 +18,13 @@ python -m pip install ".[render,midi]"
 sv2cli doctor
 sv2cli inspect song.svp
 sv2cli validate song.svp
-# Build native/ and set SV2CLI_NATIVE_HOST first; see native/README.md.
+```
+
+To render using the prebuilt host, run these commands in PowerShell from the clone.
+
+```powershell
+$env:SV2CLI_NATIVE_HOST = (Resolve-Path .\native\sv2cli_transport.dll).Path
+sv2cli doctor
 sv2cli render song.svp --stems -o stems --warmup 30 --timeout 1800
 ```
 

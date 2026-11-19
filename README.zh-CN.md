@@ -12,6 +12,8 @@
 
 工程工具支持 Windows、macOS、Linux；原生渲染使用本机安装的 VST3 乐器插件，给插件提供播放时钟和消息循环。**不依赖截图识图、鼠标坐标或键盘自动操作。** 合成仍需要你自己的已授权插件和声库。
 
+仓库提供可选的[预编译 Windows x64 宿主](native/README.md#optional-prebuilt-windows-host)。只做工程检查或编辑时，可跳过宿主配置。
+
 ```sh
 git clone https://github.com/White-Wolf-233/sv2cli.git
 cd sv2cli
@@ -19,7 +21,13 @@ python -m pip install ".[render,midi]"
 sv2cli doctor
 sv2cli inspect song.svp
 sv2cli validate song.svp
-# 先构建 native/ 并设置 SV2CLI_NATIVE_HOST，见 native/README.md。
+```
+
+要使用预编译宿主渲染，在仓库目录下运行以下 PowerShell 命令。
+
+```powershell
+$env:SV2CLI_NATIVE_HOST = (Resolve-Path .\native\sv2cli_transport.dll).Path
+sv2cli doctor
 sv2cli render song.svp --stems -o stems --warmup 30 --timeout 1800
 ```
 

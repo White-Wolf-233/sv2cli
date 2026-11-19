@@ -10,7 +10,27 @@ Warmup dispatches messages while the transport is stopped. One transport pass
 produces the raw WAV, followed by coverage and format checks and an entry-timing
 report. `--entry-policy check` enforces a requested timing tolerance.
 
-## Build
+## Optional prebuilt Windows host
+
+[`sv2cli_transport.dll`](sv2cli_transport.dll) is a Windows x64 build of this
+host with ABI version 1. Use it for native rendering with x64 Python and an
+installed, activated Synthesizer V VST3 plugin and voice. Project inspection
+and editing can skip this setup. MSVC and the Windows SDK are needed to build
+the DLL from source.
+
+From the repository root in PowerShell:
+
+```powershell
+$env:SV2CLI_NATIVE_HOST = (Resolve-Path .\native\sv2cli_transport.dll).Path
+sv2cli doctor
+```
+
+For persistent setup, set the profile's `native_host` to the absolute DLL
+path. The DLL is distributed with this repository under the license below.
+
+SHA-256: `29ed0d39eba4402a1c41fecb749629fc0dcce2d25bc787188ffe5ebe2168ecfc`
+
+## Build from source
 
 Use CMake 3.22+, a supported C++17 compiler and platform SDK. Windows needs MSVC
 and the Windows SDK; MinGW is not supported by JUCE 8. No global environment

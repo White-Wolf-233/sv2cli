@@ -33,6 +33,20 @@ def test_checkout_host_discovery_and_explicit_override(tmp_path, monkeypatch):
     assert profile()['native_host'] == str(tmp_path / 'explicit.dll')
 
 
+def test_installed_package_discovers_shared_host(tmp_path, monkeypatch):
+    module = tmp_path / 'python/Lib/site-packages/sv2cli/config.py'
+    config = tmp_path / 'settings/config.json'
+    native = config.parent / 'native/sv2cli_transport.dll'
+    native.parent.mkdir(parents=True)
+    native.write_bytes(b'host')
+    monkeypatch.setattr('sv2cli.config.__file__', str(module))
+    monkeypatch.setattr('sv2cli.config.config_path', lambda: config)
+    monkeypatch.setattr('sv2cli.config.sys.platform', 'win32')
+    monkeypatch.setattr('sv2cli.config.load_config', lambda: {'profiles': {}})
+    monkeypatch.delenv('SV2CLI_NATIVE_HOST', raising=False)
+    assert profile()['native_host'] == str(native)
+
+
 def test_true_peak_reconstructs_intersample_peak_and_final_sample():
     # Fs/4, phase pi/4 has sample peaks at 1/sqrt(2) of the sine amplitude.
     signal = 0.8 * np.sin(np.arange(4800) * np.pi / 2 + np.pi / 4)
