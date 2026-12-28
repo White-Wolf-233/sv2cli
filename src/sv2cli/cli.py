@@ -2,7 +2,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
-from . import __version__
+from . import __version__, note_view, projection
 from .errors import SVError
 from .io import read_json, write_json,configure_utf8, backup_file
 from .project import Project, new_project, difference, QUARTER
@@ -15,7 +15,9 @@ def _parser():
     p.add_argument("--version",action="version",version=__version__)
     p.add_argument("--profile",default="default",help="Named machine/environment profile")
     sub=p.add_subparsers(dest="command",required=True)
-    sub.add_parser("doctor");sub.add_parser("capabilities");sub.add_parser('recipe-schema');sub.add_parser('lyrics-plan-schema',help='Describe the independent lyric-plan format and show a non-reviewed example')
+    sub.add_parser("doctor");sub.add_parser("capabilities");sub.add_parser('recipe-schema').add_argument('--op',action='append',help='Show only this recipe operation. Repeatable.');sub.add_parser('lyrics-plan-schema',help='Describe the independent lyric-plan format and show a non-reviewed example')
+    worker=sub.add_parser("worker", help="Start, inspect or stop a persistent VST3 worker for this profile")
+    worker.add_argument("action",choices=("start","status","stop"))
     status=sub.add_parser('job-status');status.add_argument('path',help='Stem directory, WAV path or manifest JSON')
     def source(name,help=None):
         s=sub.add_parser(name,help=help);s.add_argument("project");return s
@@ -33,6 +35,7 @@ def _parser():
     s.add_argument('--plan',required=True,help='JSON plan; see lyrics-plan-schema. Times are absolute quarter beats.');s.add_argument('--text-only',action='store_true',help='Diagnose phrase text without claiming per-note mapping')
     s.add_argument('--require-full-project',action='store_true');s.add_argument('-o','--output');s.add_argument('--force',action='store_true')
     s=source("notes");tracks(s);s.add_argument("--start");s.add_argument("--end");s.add_argument("-o","--output");s.add_argument("--force",action="store_true")
+    note_view.options(s)
     s=source('groups');tracks(s)
     s=source("repair");write(s,True)
     s=source("diff");s.add_argument("other");s.add_argument("--summary",action="store_true")
@@ -52,6 +55,7 @@ def _parser():
     r.add_argument("--backend",choices=["vst3","command"],default="vst3")
     r.add_argument("--stems",action="store_true");r.add_argument("--timeout",type=float,default=1800)
     r.add_argument("--warmup",type=float,default=15)
+    r.add_argument("--cold",action="store_true",help="Use a disposable VST3 worker even if a session is running")
     r.add_argument("--attempts",type=int,choices=[1],default=1,help='One pass only; automatic retries are disabled')
     r.add_argument("--tail",type=float,default=2);r.add_argument("--channels",type=int,choices=[1,2],default=2)
     r.add_argument("--bit-depth",type=int,choices=[16,24],default=16);r.add_argument("--sample-rate",type=int,default=44100)
@@ -85,6 +89,12 @@ def _parser():
     t.add_argument('--tolerance',type=float,default=.03);t.add_argument('-o','--output');t.add_argument('--force',action='store_true')
     b=sub.add_parser("batch");b.add_argument("manifest");b.add_argument("--keep-going",action="store_true")
     l=sub.add_parser("live");l.add_argument("action",choices=["install","call"]);l.add_argument("--scripts-dir");l.add_argument("--mailbox");l.add_argument("--session",default="default");l.add_argument("--method",default="host.info");l.add_argument("--args",default="{}");l.add_argument("--timeout",type=float,default=10)
+    r.add_argument("--summary", action="store_true", help="Only print output paths and key metrics. The manifest keeps full details.")
+    note_view.options(l, live=True)
+    for parser in sub.choices.values():
+        parser.add_argument("--select", type=projection.parse, metavar="PATHS",
+                            help="Compact stdout with selected JSON paths, e.g. tracks.name,tracks.notes. Missing keys become null.")
+        parser.add_argument("--compact", action="store_true", help="Print single-line JSON")
     return p
 
 def _value(text):
@@ -107,6 +117,14 @@ def _save(p,a):
     return {'output':p.save(a.output,a.force)}
 
 def execute(a):
+    result = _execute(a)
+    # Keep the full error report and exit status on failed validation/batch jobs.
+    if result.get("valid") is False:
+        return result
+    return projection.project(result, getattr(a, "select", None))
+
+
+def _execute(a):
     cmd=a.command
     editing=cmd in {'repair','edit','voice','mixer','tune','effects'}
     if getattr(a,'in_place',False):a.output=a.project;a.force=True
@@ -119,10 +137,19 @@ def execute(a):
     if cmd=="capabilities":return {"version":__version__,"capabilities":CAPABILITIES}
     if cmd=='recipe-schema':
         from .recipe import schema
-        return schema()
+        spec = schema()
+        if not a.op:
+            return spec
+        unknown = set(a.op) - spec['operations'].keys()
+        if unknown:
+            raise SVError('Unknown operation: ' + ', '.join(sorted(unknown)), 'invalid_operation')
+        return {'operations': {op: spec['operations'][op] for op in a.op}}
     if cmd=='lyrics-plan-schema':
         from .lyrics import schema
         return schema()
+    if cmd=='worker':
+        from .worker import control
+        return control(a.profile,a.action)
     if cmd=='job-status':
         from .render import job_status
         return job_status(a.path)
@@ -202,8 +229,20 @@ def execute(a):
         return {"valid":all(x["ok"] for x in results),"jobs":results}
     if cmd=="live":
         from .live import install,call
+        customize = (a.fields is not None or a.table or a.limit is not None or a.offset
+                     or a.lyric or a.note is not None or a.context or a.pronunciation)
+        if (a.pronunciation or (a.fields and 'computed' in map(str.strip,a.fields.split(',')))) and a.method != 'notes.pronunciation':
+            raise SVError('Use live call --method notes.pronunciation for computed phonemes')
+        if customize and (a.action != "call" or a.method not in {"notes.list","notes.pronunciation"}):
+            raise SVError("Note fields and pagination require live call --method notes.list or notes.pronunciation")
         if a.action=="install":return install(a.scripts_dir,a.mailbox,a.session)
-        return call(a.method,_value(a.args),a.mailbox,a.session,a.timeout)
+        if customize:
+            note_view.view([], a)  # Validate the selection before dispatch.
+        reply = call(a.method,_value(a.args),a.mailbox,a.session,a.timeout)
+        if customize:
+            rows = reply["result"].pop("notes")
+            reply["result"].update(note_view.view(rows, a))
+        return reply
     if editing:a._source_bytes=Path(a.project).read_bytes()
     p=Project.load(a.project)
     from .timing import describe,position
@@ -259,10 +298,14 @@ def execute(a):
         if a.output:write_json(a.output,report,a.force)
         return report
     if cmd=="notes":
-        rows=p.notes(a.track)
-        if a.start is not None:rows=[r for r in rows if r["onset"]+r["duration"]>position(p,a.start)]
-        if a.end is not None:rows=[r for r in rows if r["onset"]<position(p,a.end)]
-        return {"output":write_json(a.output,rows,a.force),"notes":len(rows)} if a.output else {"notes":rows}
+        start = position(p,a.start) if a.start is not None else None
+        end = position(p,a.end) if a.end is not None else None
+        report = note_view.view(p.notes(a.track), a, p, start, end)
+        if not a.output:
+            return report
+        table = a.table or a.pronunciation
+        data = report if table else report["notes"]
+        return {"output":write_json(a.output,data,a.force),"notes":len(report["rows" if table else "notes"])}
     if cmd=="diff":
         report=difference(p,Project.load(a.other))
         if a.summary:report.pop("changes")
@@ -282,8 +325,19 @@ def execute(a):
                 raise SVError('Lyric plan is incomplete, mismatched or not declared reviewed; run lyrics-check --require-full-project for details','lyric_plan_mismatch')
             lyric_report.update(projectSHA256=hashlib.sha256(Path(a.project).read_bytes()).hexdigest(),
                                 planSHA256=hashlib.sha256(Path(a.lyrics_plan).read_bytes()).hexdigest())
-        from .render import render
-        result=render(a.project,a.output,a.profile,a.backend,a.track,a.stems,a.timeout,a.warmup,a.attempts,a.tail,a.force,a.channels,a.bit_depth,a.sample_rate,a.single_pass,resume=a.resume,entry_policy=a.entry_policy,entry_tolerance=a.entry_tolerance,entry_landmark=a.entry_landmark,target_peak=a.target_peak,silence_dbfs=a.silence_dbfs,max_silent_seconds=a.max_silent_seconds)
+        from .render import render, summary_progress
+        token = summary_progress.set(bool(a.summary or a.select))
+        try:
+            result=render(a.project,a.output,a.profile,a.backend,a.track,a.stems,a.timeout,a.warmup,a.attempts,a.tail,a.force,a.channels,a.bit_depth,a.sample_rate,a.single_pass,resume=a.resume,entry_policy=a.entry_policy,entry_tolerance=a.entry_tolerance,entry_landmark=a.entry_landmark,target_peak=a.target_peak,silence_dbfs=a.silence_dbfs,max_silent_seconds=a.max_silent_seconds,cold=a.cold)
+        finally:
+            summary_progress.reset(token)
+        if a.summary:
+            fields = ("trackName","path","durationSeconds","peakDBFS","valid","workerPID","workerReused")
+            return {"status":result["status"], "jobId":result["jobId"],
+                    "manifest":str(Path(a.output)/"manifest.json") if a.stems else str(a.output)+".json",
+                    "audio":[{k:x.get(k) for k in fields} for x in result["audio"]],
+                    "skipped":result.get("skipped",[]),
+                    "lyricsChecked":lyric_report is not None}
         if lyric_report is not None:result['lyricPlanVerification']=lyric_report
         return result
     if cmd=="edit":
@@ -327,9 +381,11 @@ def execute(a):
 def main(argv=None):
     configure_utf8()
     try:
-        result=execute(_parser().parse_args(argv))
-        print(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False))
-        return 0 if result.get("valid",True) else 2
+        args = _parser().parse_args(argv)
+        result = execute(args)
+        fmt = {"separators": (",", ":")} if args.compact or args.select or getattr(args,"table",False) or getattr(args,"pronunciation",False) else {"indent":2}
+        print(json.dumps(result,ensure_ascii=False,allow_nan=False,**fmt))
+        return 2 if result.get("valid") is False else 0
     except SVError as e:
         print(json.dumps({"error":{"code":e.code,"message":str(e)}},ensure_ascii=False),file=sys.stderr);return 2
     except (ValueError,KeyError,TypeError,OSError,OverflowError) as e:

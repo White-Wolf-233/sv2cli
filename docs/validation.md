@@ -1,5 +1,54 @@
 # Validation
 
+## Processor reuse comparison (Windows, SV2 2.3.0)
+
+An isolated diagnostic build alternated two short probes (A and B, same IDs,
+different note and start) in one process. After loading once, each group of
+four renders reused the played instance twice and created a clean instance
+twice, repeated three times. Timing covered Python transport entry through
+native WAV completion and callback verification, with a 2 s stopped warmup,
+4.5 s output, 44.1 kHz stereo PCM16 and 512-frame blocks. It excludes CLI
+startup and final delivery checks. The 2 s setting is for this probe only.
+
+| Mode | Seconds for each job | Mean | Lag vs separate cold references (samples) |
+|---|---|---|---|
+| Played instance (experiment only) | 3.125, 3.297, 3.172, 3.235, 3.344, 3.328 | 3.250 | 4098, 2562, 5122, 1538, 4610, 1538 |
+| Fresh processor, same worker | 3.813, 4.015, 3.672, 3.734, 3.828, 3.813 | 3.813 | 0, 0, 0, 0, 0, 0 |
+
+The observed mean difference was 0.562 s per job. An initial-processor call
+took 7.766 s. The test does not isolate the internal cause or establish timing
+on longer sessions. The experimental reuse path is excluded from the shipped
+host. To check retained deterministic short probes (up to 30 s each), run
+`python scripts/probe_worker.py cold.wav repeat1.wav repeat2.wav`. Each
+candidate must match format and length, peak at zero sample lag and reach
+normalized correlation 0.9999. Both channels contribute. No waveform is
+shifted or written. This compares repeated output, not phoneme timing.
+
+## Windows worker sessions and editor-free host (SV2 2.3.0)
+
+Local tests used Windows 11, Python 3.12, JUCE 8.0.6, MSVC 14.44 and the
+installed Teto AI 2 voice. Two synthetic single-note projects used the same
+IDs with different onsets and pitches. Reapplying state to a previously
+played VST3 processor introduced variable whole-block delays, including
+about 128 ms in one comparison. That design was excluded.
+
+The shipped host creates a fresh processor and playhead per job while keeping
+the worker and plugin module resident. In an A/B/A/B/A/A run with a three
+second warmup, the third job used `--cold`. Five jobs shared a PID. Four
+same-input comparisons of the first PCM16 channel had peak cross-correlation
+at zero samples and a maximum absolute difference of one integer unit.
+The observed broadband entries were 0.7982 and 2.4644 seconds, both about
+35 ms before their respective written notes. This tests repeatability,
+not a 30 ms score-entry pass. A separate default cold job (15 s warmup)
+also matched the warm A with zero relative lag.
+
+A second worker rendered two 48 kHz stereo PCM24 stems and switched back
+to 44.1 kHz PCM16 for a separate job. All ten CLI renders passed coverage
+and audio validation. Polling for visible top-level windows of the render
+processes found none. This does not establish behavior for other plugin
+versions or activation dialogs. Long choir projects still require independent
+timing checks. No time translation or automatic rerender was used.
+
 ## 0.3.0.dev0 direct-host validation (2026-10-25)
 
 The Python suite passes 116 tests locally. It now covers exact tempo/meter sample

@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install ".[dev,midi]" numpy lupa
+      - run: python -m pip install ".[dev,midi,reading]" numpy lupa
       - run: python -m pytest -q
       - run: python -m compileall -q src
       - run: python -m sv2cli doctor

@@ -28,7 +28,7 @@ sv2cli doctor
 For persistent setup, set the profile's `native_host` to the absolute DLL
 path. The DLL is distributed with this repository under the license below.
 
-SHA-256: `29ed0d39eba4402a1c41fecb749629fc0dcce2d25bc787188ffe5ebe2168ecfc`
+SHA-256: `ca46160de4eeb9f2fafc6b835fed1600fccf78076536a906fa4caebece33c36d`
 
 ## Build from source
 
@@ -47,8 +47,11 @@ The dependency is pinned to JUCE 8.0.6, commit
 Set `SV2CLI_NATIVE_HOST` (process/session environment) or the profile's
 `native_host` to the resulting `sv2cli_transport.dll` on Windows, or
 `libsv2cli_transport.dylib` on macOS. The CLI never loads the plugin/library in
-its parent process: the disposable worker owns both, so cancellation also
-terminates the hosted plugin's threads.
+its parent process. A disposable or profile-local persistent worker owns both.
+The optional ABI 1 session exports open, pump, render and close on one thread.
+The session keeps the previous instance until a fresh processor has been
+created, so the module stays loaded. No plugin editor is attached. Both modes
+verify the project read back from the processor before playback.
 
 The library deliberately has a small versioned C ABI. Python validates and
 patches a snapshot of the public project state, verifies loaded score identity,

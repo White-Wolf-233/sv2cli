@@ -1,6 +1,6 @@
 -- sv2cli official-API bridge. No evaluation of arbitrary code or shell calls.
 function getClientInfo()
-  return {name="sv2cli bridge", author="White-Wolf-233", versionNumber=1,
+  return {name="sv2cli bridge", author="White-Wolf-233", versionNumber=2,
           minEditorVersion=131329, category="sv2cli"}
 end
 local function path(name) return MAILBOX.."/"..name end
@@ -41,6 +41,18 @@ methods["notes.list"]=function(a)
       pitch=n:getPitch()+r:getPitchOffset(),lyrics=n:getLyrics(),phonemes=n:getPhonemes()}
   end
   return {notes=notes}
+end
+-- Query notes and the engine in one Studio callback. Never shift phonemes
+-- onto the wrong lyrics while the engine is still rebuilding the group.
+methods["notes.pronunciation"]=function(a)
+  local r=reference(a)
+  local result=methods["notes.list"](a)
+  local phones=SV:getPhonemesForGroup(r)
+  result.ready=type(phones)=="table" and #phones==#result.notes
+  if result.ready then
+    for i,n in ipairs(result.notes) do n.computed=phones[i] end
+  end
+  return result
 end
 methods["computed.phonemes"]=function(a)
   local r=reference(a)

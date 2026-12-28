@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sv2cli"
-version = "0.3.0.dev2"
+version = "1.0.0"
 description = "Portable project editing and VST3 rendering for Synthesizer V Studio 2"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -18,6 +18,7 @@ dependencies = []
 render = ["numpy>=1.24"]
 audio = ["numpy>=1.24"]
 midi = ["mido>=1.3,<2"]
+reading = ["pypinyin>=0.53,<1"]
 dev = ["pytest>=8,<10", "build>=1.2"]
 
 [project.scripts]

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0 — 2026-12-29
+
+- Read lyrics, phoneme overrides and Mandarin pronunciation estimates for a single note or phrase. Query Studio for computed phonemes.
+- Pick JSON fields with `--select`, choose note columns with `--fields` and look up individual recipe operations with `recipe-schema --op`.
+- Render with the direct VST3 host. Use `worker start` for successive takes and `worker stop` when finished. Each job gets a fresh processor and playhead. The Windows x64 build skips editor creation.
+- Check syllable placement, MIDI voice splitting, timing and loudness. Resume interrupted stem jobs with the same settings.
+- When upgrading from 0.2.0, install the matching native host. Older render checkpoints need a fresh output directory. Positional lyrics and phonemes now follow absolute onset within a single track.
+
 ## 0.3.0.dev2
 
 - Add dependency-free `lyrics-plan-schema` and `lyrics-check` for independent phrase-text and exact syllable-to-note plans, reference offsets, continuation diagnostics and explicit full-project coverage.

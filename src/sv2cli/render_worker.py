@@ -1,4 +1,4 @@
-"""One native transport pass in an isolated, disposable worker."""
+"""One native transport pass in an dedicated worker."""
 import json
 import os
 from pathlib import Path
@@ -12,7 +12,7 @@ def event(kind,**fields):
     print(json.dumps({'event':kind,**fields},ensure_ascii=False),flush=True)
 
 
-def run(job):
+def run(job,session=None):
     if job.get('attempts',1)!=1:
         raise SVError('Automatic rendering retries are disabled','render_retries_disabled')
     from .native_transport import render_once
@@ -22,7 +22,7 @@ def run(job):
     from .audio import check
     project=Project.load(job['project']);work=Path(job['work'])
     require_monophonic(project)
-    transport=render_once(job,project,event)
+    transport=render_once(job,project,event,session)
     target=work/'render.wav';audio,rate,_=read_pcm(target)
     coverage=coverage_check(project,audio,rate,silence_dbfs=job.get('silenceDBFS',-80),
                             max_silent_seconds=job.get('maxSilentSeconds',.5))

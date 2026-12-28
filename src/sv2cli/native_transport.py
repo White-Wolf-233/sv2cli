@@ -65,19 +65,49 @@ def verify_tuning(requested,loaded):
     return count
 
 
-def render_once(job,project,event):
+class NativeSession:
+    """A warm module with a fresh processor per render, on the main thread. Never shared between threads."""
+    def __init__(self, path):
+        self.path = path
+        self.library = lib = ctypes.CDLL(path)
+        if lib.sv2cli_transport_abi_version() != 1 or not all(
+                hasattr(lib, 'sv2cli_session_' + op) for op in ('open','render','idle','close')):
+            raise SVError('Update the native host to a build supporting worker sessions.', 'native_host_version')
+        lib.sv2cli_session_open.restype = ctypes.c_void_p
+        lib.sv2cli_session_close.argtypes = [ctypes.c_void_p]
+        lib.sv2cli_session_close.restype = lib.sv2cli_session_idle.restype = None
+        self.handle = lib.sv2cli_session_open()
+        if not self.handle:
+            raise SVError('Could not initialize native session', 'native_host_load_failed')
+        self.jobs = 0
+
+    def idle(self):
+        self.library.sv2cli_session_idle()
+
+    def close(self):
+        if self.handle:
+            self.library.sv2cli_session_close(self.handle)
+            self.handle = None
+
+
+def render_once(job,project,event,session=None):
     work=Path(job['work']);tempo,meter=clock_maps(project,job['sampleRate'])
     request={**job,'tempoSegments':tempo,'meterSegments':meter,'bufferSize':job.get('bufferSize',512)}
-    try:library=ctypes.CDLL(job['nativeHost'])
+    if session and (session.path != job['nativeHost'] or not session.handle):
+        raise SVError('Invalid native session', 'worker_mismatch')
+    try:library=session.library if session else ctypes.CDLL(job['nativeHost'])
     except OSError as e:raise SVError(f'Cannot load native transport: {e}','native_host_load_failed') from e
     if library.sv2cli_transport_abi_version()!=1:
         raise SVError('Unsupported native transport ABI','native_host_version')
     callback_type=ctypes.CFUNCTYPE(ctypes.c_int,ctypes.c_char_p)
+    reused=False
     errors=[];native_errors=[];loaded_verified=False;started=False;completed=False
     def receive(raw):
-        nonlocal loaded_verified,started,completed
+        nonlocal loaded_verified,started,completed,reused
         try:
             value=json.loads(raw.decode('utf8'));kind=value.pop('event')
+            if kind=='reusing_worker':
+                reused=True
             if kind=='native_state_required':
                 base=(work/'native-base-state.bin').read_bytes()
                 (work/'native-project-state.bin').write_bytes(replace_project(base,project.data))
@@ -101,13 +131,21 @@ def render_once(job,project,event):
             if not errors:errors.append(e)
             return 1
     callback=callback_type(receive)
-    library.sv2cli_transport_render.argtypes=[ctypes.c_char_p,callback_type]
-    library.sv2cli_transport_render.restype=ctypes.c_int
-    status=library.sv2cli_transport_render(json.dumps(request,ensure_ascii=False,allow_nan=False).encode('utf8'),callback)
+    fn=library.sv2cli_session_render if session else library.sv2cli_transport_render
+    fn.argtypes=([ctypes.c_void_p] if session else [])+[ctypes.c_char_p,callback_type]
+    fn.restype=ctypes.c_int
+    raw=json.dumps(request,ensure_ascii=False,allow_nan=False).encode('utf8')
+    status=fn(session.handle,raw,callback) if session else fn(raw,callback)
     if errors:raise errors[0]
     if status:raise SVError(native_errors[-1] if native_errors else 'Native transport failed','native_render_failed')
     if not loaded_verified:raise SVError('Native transport did not verify loaded score','project_load_mismatch')
     if not completed:raise SVError('Native transport did not complete its single pass','native_protocol_error')
+    if session:
+        if reused != (session.jobs > 0):
+            raise SVError('Native session reuse state did not match worker', 'native_protocol_error')
+        session.jobs+=1
     return {'transport':'direct-vst3-sample-clock','renderPasses':1,
+            'workerPID':os.getpid(),'persistent':bool(session),'workerReused':reused,
+            'warmupSeconds':request.get('warmupSeconds',0),
             'automaticRetries':False,'audioTranslated':False,'resampled':False,
             'tempoSegments':tempo,'meterSegments':meter,'loadedScoreVerified':True,'loadedTuningVerified':True}

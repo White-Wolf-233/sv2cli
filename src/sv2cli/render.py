@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from contextvars import ContextVar
 import time
 import uuid
 import hashlib
@@ -12,6 +13,8 @@ from .io import write_json, write_new, read_json
 from .project import Project
 from .config import profile
 from .audio import check
+
+summary_progress = ContextVar("summary_progress", default=False)
 
 def job_status(path):
     path=Path(path).expanduser().resolve()
@@ -37,6 +40,13 @@ def _checkpoint(path,manifest,force=True):
                       'activeTracks':[t['trackName'] for t in tasks if t.get('status')=='running'],
                       'error':manifest.get('error')},ensure_ascii=False),file=sys.stderr,flush=True)
 
+def _plugin_notice():
+    # Legacy hosts can still create an editor. Only advise on a timeout.
+    return {"event": "plugin_ui_notice", "code": "sv2_update_prompt",
+            "message": "Synthesizer V may show an update dialog during plugin startup. "
+                       "Choose Cancel (取消) to keep the current version and continue rendering."}
+
+
 def _worker(command, timeout, log):
     flags=subprocess.CREATE_NO_WINDOW if sys.platform=="win32" else 0
     with log.open("wb") as stream:
@@ -52,13 +62,19 @@ def _worker(command, timeout, log):
                     line,pending=pending.split(b"\n",1)
                     try:
                         event=json.loads(line)
-                        if isinstance(event,dict) and "event" in event:print(json.dumps(event,ensure_ascii=False),file=sys.stderr,flush=True)
+                        if isinstance(event,dict) and "event" in event:
+                            if summary_progress.get() and event["event"] == "native_render_progress":
+                                continue
+                            print(json.dumps(event,ensure_ascii=False),file=sys.stderr,flush=True)
                     except (ValueError,UnicodeError):pass
                 time.sleep(.25)
             status=process.wait()
         except subprocess.TimeoutExpired:
             process.kill();process.wait()
-            raise SVError(f"Rendering stopped; worker terminated. Log: {log}", "render_timeout")
+            hint = ""
+            if "sv2cli.render_worker" in command and sys.platform == "win32":
+                hint = " " + _plugin_notice()["message"]
+            raise SVError(f"Rendering stopped; worker terminated.{hint} Log: {log}", "render_timeout")
         except KeyboardInterrupt:
             process.kill();process.wait();raise
     if status:
@@ -71,7 +87,7 @@ def _worker(command, timeout, log):
             except (ValueError,UnicodeError):pass
         raise SVError(f"Render backend exited {status}. {text[-4000:]}", "render_failed")
 
-def render(source, output, profile_name="default", backend="vst3", tracks=None, stems=False, timeout=1800, warmup=15, attempts=1, tail=2, force=False, channels=2, bit_depth=16, sample_rate=44100, single_pass=False, resume=False, entry_policy=None, entry_tolerance=.03,entry_landmark='broadband',target_peak=None,silence_dbfs=-80,max_silent_seconds=.5):
+def render(source, output, profile_name="default", backend="vst3", tracks=None, stems=False, timeout=1800, warmup=15, attempts=1, tail=2, force=False, channels=2, bit_depth=16, sample_rate=44100, single_pass=False, resume=False, entry_policy=None, entry_tolerance=.03,entry_landmark='broadband',target_peak=None,silence_dbfs=-80,max_silent_seconds=.5,cold=False):
     original=Project.load(source)
     valid=original.validate()
     if not valid["valid"]:raise SVError(f"Project must pass validation before rendering: {valid['issues'][:4]}","invalid_project")
@@ -97,6 +113,17 @@ def render(source, output, profile_name="default", backend="vst3", tracks=None, 
     if backend=='vst3':
         from .native_transport import library_path
         native_host=library_path(cfg)
+    session = None
+    if backend == "vst3" and not cold:
+        from .worker import status
+        worker = status(profile_name)
+        if worker['status'] != 'stopped':
+            if worker['status'] != 'ready':
+                raise SVError("Worker is busy or unavailable", "worker_busy")
+            if (worker['nativeHost'] != native_host or worker['plugin'] != str(Path(cfg['plugin']).resolve())
+                    or worker['nativeHostSHA256'] != hashlib.sha256(Path(native_host).read_bytes()).hexdigest()):
+                raise SVError("Worker plugin or host changed. Restart the worker or use --cold.", "worker_mismatch")
+            session = worker['session']
     selected=original.tracks(tracks)
     if not selected:raise SVError("No tracks selected")
     if resume and force:raise SVError('Use --resume or --force, not both')
@@ -128,6 +155,7 @@ def render(source, output, profile_name="default", backend="vst3", tracks=None, 
              'entryPolicy':entry_policy,'entryTolerance':entry_tolerance,'entryLandmark':entry_landmark,
              'targetPeakDBFS':target_peak,'silenceDBFS':silence_dbfs,'maxSilentSeconds':max_silent_seconds,
              'nativeHostSHA256':hashlib.sha256(Path(native_host).read_bytes()).hexdigest() if native_host else None}
+    if session: request['persistentWorker']=True
     request_key=hashlib.sha256(json.dumps(request,sort_keys=True,allow_nan=False).encode()).hexdigest()
     prior=read_json(manifest_path) if resume and manifest_path.exists() else None
     if resume and (prior is None or prior.get('requestFingerprint')!=request_key):
@@ -150,6 +178,7 @@ def render(source, output, profile_name="default", backend="vst3", tracks=None, 
                     firstWaveformEntryVerified=False,allNoteOnsetsVerified=False,
                     transport='direct-vst3-sample-clock' if backend=='vst3' else 'command',automaticRetries=False,
                     nativeHostSHA256=request['nativeHostSHA256'])
+    if session: manifest.update(workerSession=session,workerProfile=profile_name)
     manifest['entryLandmark']=entry_landmark
     manifest.update(targetPeakDBFS=target_peak,silenceDBFS=silence_dbfs,maxSilentSeconds=max_silent_seconds)
     for indices,dest,name in tasks:manifest['tasks'].append({'tracks':[i+1 for i in indices],'path':str(dest),'trackName':name,'status':'pending'})
@@ -227,7 +256,11 @@ def _tasks(original,source,tasks,manifest,manifest_path,prior,reports,work_root,
             mapping={"project":str(path),"output":str(work/"render.wav"),"job":str(job_path),"duration":str(duration)}
             try:command=[a.format_map(mapping) for a in template]
             except KeyError as e:raise SVError(f"Unknown command placeholder: {e}") from e
-        _worker(command,timeout,log)
+        if manifest.get('workerSession'):
+            from .worker import submit
+            submit(manifest['workerProfile'], manifest['workerSession'], job_path, timeout, summary_progress.get())
+        else:
+            _worker(command,timeout,log)
         audio=work/"render.wav"
         report=check(audio,expected_seconds=duration)
         if not report["valid"]:raise SVError(f"Render failed audio checks: {report['failures']}; log: {log}","invalid_audio")
@@ -252,6 +285,8 @@ def _tasks(original,source,tasks,manifest,manifest_path,prior,reports,work_root,
             if not report['valid']:raise SVError('Normalized output failed validation','invalid_audio')
         write_new(dest,audio.read_bytes(),force)
         report.update(path=str(dest),trackName=name,log=str(log),sha256=digest(dest),reused=False,entryTiming=timing,nativeTransport=native_result,normalization=normalization,preflight=preflight)
+        if native_result:
+            report.update(workerPID=native_result.get('workerPID'),workerReused=native_result.get('workerReused',False))
         reports.append(report)
         manifest['checkpointAudio']=[r for r in manifest['checkpointAudio'] if r.get('path')!=str(dest)]+[report]
         task['status']='complete'

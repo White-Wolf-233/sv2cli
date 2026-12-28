@@ -11,6 +11,7 @@ Rescan scripts in Studio and start the installed script once. It polls a local m
 | `host.info` | none |
 | `project.summary` | none |
 | `notes.list` | `track`, `group` (one-based, default 1) |
+| `notes.pronunciation` | track/group, note rows with explicit and computed phonemes plus a group-level `ready` flag |
 | `computed.phonemes` | track/group |
 | `computed.pitch` | track/group, absolute `start` and `interval` in blicks, `frames` 1..100000 |
 | `playback.status`, `.play`, `.stop`, `.pause` | none |
@@ -24,6 +25,8 @@ Example:
 sv2cli live call --session studio --method playback.seek --args '{"seconds":30}'
 sv2cli live call --session studio --method computed.pitch --args '{"track":1,"group":1,"start":0,"interval":7056000,"frames":100}'
 ```
+
+Use `--fields index,lyrics,phonemes,computed --table` with `notes.pronunciation` to compare the written and computed values. The bridge reads both in one callback. A different number of returned phonemes and notes yields `ready: false` and no mapped values. Run `live install` again after upgrading from bridge v1, rescan scripts and start the new bridge.
 
 Computed data can be empty while the engine is still calculating. Lua group-reference indexing includes the main reference, so it differs from offline library-group indexing. Retake generation uses the documented `generateTake(newDuration,newPitch,newTimbre)` and adds an undo record. It affects editor memory; save the result in Studio. The API cannot save or bounce the project.
 

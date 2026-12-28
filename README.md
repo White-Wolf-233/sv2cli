@@ -1,146 +1,91 @@
 # sv2cli
 
-[简体中文](README.zh-CN.md) · [Feature inventory](docs/features.md) · [Recipes](docs/recipes.md) · [Rendering](docs/rendering.md)
+[简体中文](README.zh-CN.md) · [Commands](docs/features.md) · [Edit recipes](docs/recipes.md) · [Agent skill](https://github.com/White-Wolf-233/sv2cli-skill)
 
-A reusable CLI for **Synthesizer V Studio 2** projects: inspect and repair SVP files, switch singers without leaving stale group overrides, edit voice/mixer/tuning parameters, batch jobs, and render through the installed VST3 instrument plugin.
+Inspect and edit Synthesizer V Studio 2 projects from the command line. Render vocal tracks with your installed VST3 instrument. Every command returns JSON for scripts and agents.
 
-For agent-assisted production, use the separate [sv2cli-production skill](https://github.com/White-Wolf-233/sv2cli-skill). It covers measured timing, dynamics, score protection, overwrite choices and delivery.
+Suppose the tenor sings 重逢 and you want to check the first syllable. Find 重 and include the neighboring notes.
 
-Project tools are dependency-free and work on Windows, macOS, and Linux.
-For native rendering, the repository includes an optional prebuilt
-[Windows x64 VST3 host](native/README.md#optional-prebuilt-windows-host).
-Rendering also uses an installed Synthesizer V VST3 plugin and an activated voice.
+```sh
+sv2cli notes song.svp --track T --lyric 重 --context 1 --pronunciation
+```
+
+For a two-note phrase at the start of the track, the result might look like this.
+
+```json
+{"columns":["track","group","note","bar","beat","lyrics","phonemes","reading","readingSource","match"],"rows":[[1,0,0,1,1.0,"重","","chong","estimate",true],[1,0,1,1,2.0,"逢","","feng","estimate",false]],"total":2}
+```
+
+The first row matched the search. Both `phonemes` fields are empty, so Studio chooses the pronunciation. The Mandarin dictionary suggests `chong` in this phrase. To check what the engine computed, [query Studio](#query-studio).
+
+## Install
+
+[Download v1.0.0](https://github.com/White-Wolf-233/sv2cli/releases/tag/v1.0.0) for the Python wheel, source package and Windows x64 host. If you install the wheel, extract the host separately for rendering and set `SV2CLI_NATIVE_HOST` to the full path of `sv2cli_transport.dll`.
+
+Python 3.10 or newer is enough to read and write SVP files. Run `python -m pip install .` in the checkout for just those tools. To include rendering, MIDI and Mandarin readings, run the following commands.
 
 ```sh
 git clone https://github.com/White-Wolf-233/sv2cli.git
 cd sv2cli
-python -m pip install ".[render,midi]"
-sv2cli doctor
-sv2cli inspect song.svp
-sv2cli validate song.svp
+python -m pip install -e ".[render,midi,reading]"
+sv2cli doctor --select packagePath,pluginExists,nativeHost,renderReadyToAttempt
 ```
 
-To render using the prebuilt host, run these commands in PowerShell from the clone.
+The repository includes a [Windows x64 host](native/README.md). Rendering requires the SynthV instrument plugin and an activated voice. See [environment setup](docs/environments.md) for custom paths and other platforms.
 
-```powershell
-$env:SV2CLI_NATIVE_HOST = (Resolve-Path .\native\sv2cli_transport.dll).Path
-sv2cli doctor
-sv2cli render song.svp --stems -o stems --warmup 30 --timeout 1800
-```
-
-Python 3.10+ is required for the core. The native library uses a versioned C ABI
-instead of a Python-version-specific host wheel. **Windows 11 / Python 3.12 /
-SV2 2.2.1 / Teto AI 2** is locally tested. macOS needs independent native plugin
-validation. Linux supports core tools and the command backend.
-
-## Common jobs
-
-For new or corrected lyrics, use `sv2cli lyrics-plan-schema`, then `lyrics-check --plan ... --require-full-project`. `render --lyrics-plan ...` rejects incomplete or mismatched underlay before loading the plugin. This checks independent phrase text and exact syllable-to-note assignment, rather than treating note counts, F0 or nonempty audio as proof of correct words. See [lyrics and syllables](docs/lyrics.md). Available in 0.3.0.dev2+.
-
-Switch all selected track/group references to a different SV2 singer:
+## Ask for a smaller result
 
 ```sh
-sv2cli voice song.svp --track "#1" --name "Kasane Teto AI 2" -o song-teto.svp
-sv2cli voice song-teto.svp --track "#1" --language-override mandarin -o song-zh.svp
-sv2cli voice song-zh.svp --track "#1" --params @examples/male-voice.json -o song-male.svp
-sv2cli mixer song-male.svp --track "#1" --gain -3 --pan 0.2 -o song-balanced.svp
-sv2cli diff song.svp song-balanced.svp --summary
+sv2cli inspect song.svp --select tracks.name,tracks.notes
+sv2cli notes song.svp --track T --group 0 --note 12 --pronunciation
+sv2cli notes song.svp --track "#1" --start bar:8 --end bar:10 --fields bar,beat,lyrics,phonemes,attr.dF0VbrMod --table
+sv2cli recipe-schema --op notes.update --compact
 ```
 
-`--track` accepts an exact name or a one-based `#N`; repeat it to select multiple tracks. Omitting it selects all tracks. Voice identities are exact names, not fuzzy matches. If your bank uses another database version/language/phoneset, supply `--database-version`, `--language`, `--phoneset` and `--backend`; defaults are SV2 Japanese/SVR3/201/romaji. A successful file edit is not proof that the selected singer is installed or activated. Cached catalog entries (`sv2cli voices`) are labeled accordingly.
+- `--select` picks JSON fields, including fields on each item in an array. It only changes stdout. Reports written to disk keep their full contents.
+- `--fields` chooses note columns in order. `--table` prints column names once. Page through longer results with `--limit 20 --offset 20`.
+- Tracks start at `#1`. Offline groups and notes within a group start at 0. Request `referenceID,uuid` to locate one occurrence of a repeated phrase.
+- Positions accept bars and beats (`bar:8:2`), quarter notes (`q:12.5`) and seconds (`s:10`). The third command includes notes overlapping bars 8 and 9.
 
-Switching singers preserves existing cross-language pronunciation overrides. Mandarin language override also sets the matching `xsampa` phoneset; Japanese uses `romaji`. `--override-phoneset` explicitly selects the override encoding for other language/bank combinations. Lyrics and explicit phonemes stay unchanged.
+See [queries and fields](docs/queries.md) for pronunciation sources, language, singer and saved note attributes.
 
-Existing outputs fail unless `--force` is supplied. `edit`, `voice`, `mixer` and `repair` also support **`--in-place`**, or `-o INPUT.svp --force`, to atomically overwrite the source SVP after saving a timestamped backup. Score-lock and validation still apply. Query/conversion/render outputs cannot replace their inputs. Unknown native JSON fields are preserved; unknown recipe operation fields are rejected.
+## Change a voice
+
+Save this recipe as `voice.json`, substituting your track name for `T`.
+
+```json
+[{"op":"voice.set","tracks":["T"],"values":{"paramGender":0.05}}]
+```
 
 ```sh
-sv2cli mixer song.svp --track "#1" --gain -3 --in-place --dry-run
-sv2cli mixer song.svp --track "#1" --gain -3 --in-place
-sv2cli time song.svp --at bar:53:1
-sv2cli groups song.svp --track "#1"
-sv2cli timing-check song.svp lead.wav --track "#1" -o timing.json
-sv2cli audio-shift song.svp lead.wav --track "#1" --seconds -0.24 -o lead-aligned.wav
-sv2cli job-status stems
+sv2cli edit song.svp --recipe voice.json --score-lock --dry-run -o take.svp
+sv2cli edit song.svp --recipe voice.json --score-lock -o take.svp --select output
+sv2cli diff song.svp take.svp --summary
 ```
 
-The last command applies an explicitly measured offset; negative advances audio, positive delays it. Timing checks use activity/energy proxies on an **isolated stem**, report unresolved legato boundaries, and never claim phoneme alignment. Unsafe leading crops and lost previously active note windows are rejected. See [timing and overwrite workflows](docs/timing.md). Timing tools need the `audio` extra (NumPy), also supplied by `render`.
+`--score-lock` protects pitch, timing, lyrics, phonemes and the tempo map. To change lyrics or split notes, use `--allow-score-changes` and check the result against a [syllable plan](docs/lyrics.md). Use `--in-place` to overwrite the source and get a backup path.
 
-Apply a recipe atomically and enforce score identity:
+## Render vocals
+
+For one mix, run `sv2cli render take.svp -o mix.wav --summary`. For several takes or stems, keep a worker running between commands.
 
 ```sh
-sv2cli edit song.svp --recipe examples/choral-mix.json --score-lock -o choir.svp
-sv2cli edit song.svp --recipe examples/choral-mix.json --dry-run -o preview.svp
+sv2cli worker start
+sv2cli render take.svp --track T -o tenor.wav --summary
+sv2cli render take.svp --stems -o stems --sample-rate 48000 --bit-depth 24 --summary
+sv2cli worker stop
 ```
 
-Score-changing operations require `--allow-score-changes`; `--score-lock` still rejects changes to pitches, timing, lyrics, phonemes, tempo, meter or track arrangement. The lock concerns the written score. Voice/tuning curves can change the performed sound.
+Each job gets a fresh processor and playhead. Check `sv2cli worker status` or bypass the session with `render --cold`. Stems share a time origin. The track names, paths and checks are in `stems/manifest.json`. After an interruption, check `sv2cli job-status stems` and repeat the original command with the same worker mode and `--resume`.
+
+## Query Studio
+
+Open a project in Studio. Run `sv2cli live install --session studio`, rescan scripts and start **sv2cli bridge**. This command reads the first note of the first group on the first track.
 
 ```sh
-sv2cli notes song.svp --track "#1" -o notes.json
-sv2cli convert midi-out song.svp -o song.mid
-sv2cli convert midi-in song.mid -o imported.svp
-sv2cli render song.svp --stems -o stems --channels 2 --bit-depth 24
-sv2cli audio-check mix.wav --expected-seconds 120
-sv2cli batch examples/batch.json
-sv2cli capabilities
+sv2cli live call --session studio --method notes.pronunciation --note 1 --pronunciation
 ```
 
-Native renders use the [direct single-pass VST3 host](native/README.md), isolated
-workers, PCM16/24 and timeout/cancellation. It processes audio and plugin messages
-on the owning thread with an integer sample clock. Loaded score identity,
-activity, format and clipping are checked. A failed render is rejected; automatic
-retries and energy-envelope convergence loops are disabled. Each output has a
-JSON manifest and retained job evidence. Stems use numbered filenames mapped
-back to their original track names.
+Live track, group and note indices start at 1. The `computed` column contains Studio's phonemes. If `ready` is false, wait for Studio to finish computing the group before querying again.
 
-Native rendering also checks the **first actual isolated waveform entry** by
-default (30 ms tolerance). Multi-track jobs should use `--stems`; explicitly
-unchecked mixes need `--entry-policy report`. For a reviewed whole-recording
-offset, `--entry-policy align` measures and translates PCM without changing the
-score. Existing WAVs can use `wave-align`. Reports retain unresolved later
-entries and never certify all-note/phoneme alignment. See [waveform entry
-acceptance and correction](docs/wave-align.md).
-
-## Environments and live API
-
-Named JSON profiles separate machine paths and custom render adapters:
-
-```sh
-sv2cli config set --name studio --value @examples/profile.json
-sv2cli --profile studio doctor
-sv2cli --profile studio render song.svp -o mix.wav
-```
-
-`SV2CLI_CONFIG`, `SV2CLI_PLUGIN` and `SV2CLI_MAILBOX` override configuration locations. A command backend runs an argv array without a shell; see [environment configuration](docs/environments.md).
-
-Offline commands and VST3 rendering need no Studio script running. For the currently open editor's computed phonemes/pitch, playback and Retake generation, install the optional official-API Lua bridge:
-
-```sh
-sv2cli live install --session studio
-# In Studio: Scripts > Rescan, then start the installed sv2cli bridge once.
-sv2cli live call --session studio --method host.info
-sv2cli live call --session studio --method notes.list --args '{"track":1,"group":1}'
-```
-
-The bridge is local and session-scoped. Start different instances with different session names. Retake writes require `expectedProject` to match the active project's path; they change editor memory and are not automatically saved. Timed-out writes are not safe to retry blindly. See [live API](docs/live.md).
-
-## Support boundaries
-
-[The full inventory](docs/features.md) lists implemented commands and host-only features. Dreamtonics' public scripting API does not expose native project save or audio bounce. The VST3 backend therefore uses the **public plugin-state interface** to pass project JSON and the main audio bus to retrieve audio; it does not patch the proprietary engine. Plugin compatibility is version-dependent and unknown state layouts are rejected.
-
-Product activation/downloads, Full ARA, native isolated-aspiration export, voice-to-MIDI inference and MusicXML import remain in Studio. The CLI does not pretend these are available as public API calls.
-
-## Development
-
-```sh
-python -m pip install ".[dev,midi]" numpy lupa
-python -m pytest -q
-python -m build
-```
-
-CI checks the project tools on Windows/macOS/Linux and Python 3.10/3.12/3.13. Licensed plugin tests are separate from those checks. [Validation details](docs/validation.md) distinguish real synthesis, transport mocks and subjective listening.
-
-The CLI code is MIT-licensed; bundled `rxi/json.lua` keeps its MIT license. Optional audio-host dependencies and installed Dreamtonics products retain their own licenses. No engine binaries, voice databases, license files or copyrighted song projects are distributed.
-
-## Production feedback update
-
-Development version 0.3.0.dev1 adds monophonic vocal preflight, explicit MIDI overlap/polyphony policies, all-note coverage and score-aware silence checks, SV2 rigid/flat pitch control, sample-peak normalization and effect schemas. See [commands, evidence and boundaries](docs/feedback-fixes.md). Verify the actual package path with `doctor` when multiple installations exist.
+[Rendering and recovery](docs/rendering.md) · [Timing](docs/timing.md) · [Stem alignment](docs/wave-align.md) · [Live API](docs/live.md) · [Validation](docs/validation.md)

@@ -10,7 +10,7 @@ from .config import config_path, data_roots
 from .errors import SVError
 from .io import read_json, write_json, write_new
 
-METHODS={"host.info","project.summary","notes.list","computed.phonemes","computed.pitch","playback.status","playback.play","playback.stop","playback.pause","playback.seek","retake.generate","retake.activate"}
+METHODS={"host.info","project.summary","notes.list","notes.pronunciation","computed.phonemes","computed.pitch","playback.status","playback.play","playback.stop","playback.pause","playback.seek","retake.generate","retake.activate"}
 
 def publish(path,value):
     temporary=path.with_name(path.name+"."+uuid.uuid4().hex+".tmp")

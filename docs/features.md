@@ -2,6 +2,8 @@
 
 Reviewed against the [SV2 user manual](https://sv2.docs.dreamtonics.com/en/interface) and [public scripting reference](https://resource.dreamtonics.com/scripting/). Run `sv2cli capabilities` for the machine-readable version. “Implemented” means a command/recipe exists; actual voice synthesis depends on the installed plugin. See [validation](validation.md) for tested environments.
 
+See [queries](queries.md) for note filters and compact JSON, and [worker sessions](rendering.md#persistent-worker) for repeated renders.
+
 | Studio area | CLI support | Route / boundary |
 |---|---|---|
 | Project management | Create, read, inspect, validate, repair, save copies, diff | `new`, `inspect`, `validate`, `repair`, `diff` |

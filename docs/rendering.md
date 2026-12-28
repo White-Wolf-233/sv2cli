@@ -20,10 +20,41 @@ state, replaces only the project envelope and preserves opaque
 bytes. Python verifies the loaded score before allowing playback. No engine
 binary inspection, engine patching or UI automation is used.
 
-The plugin and voice must be installed and activated in a desktop session. A
-hidden temporary editor commits plugin state during initialization; plugin-owned
-activation/error dialogs are not automated. The parent never loads native code:
-the disposable worker owns the library, plugin and its threads.
+The plugin and voice must be installed and activated in a desktop session.
+The current host never creates a plugin editor, avoiding editor-triggered
+update prompts. Activation and plugin-owned errors may still need attention.
+The worker owns the native library and plugin threads.
+
+## Persistent worker
+
+```sh
+sv2cli worker start
+sv2cli render take.svp -o a.wav --summary
+sv2cli worker status
+sv2cli render take.svp --stems -o stems --summary
+sv2cli render take.svp --cold -o separate.wav --summary
+sv2cli worker stop
+```
+
+Start and stop are idempotent. The first render loads the instrument. Subsequent
+renders on the same profile, including individual stems, reuse the process,
+JUCE session and loaded module. A fresh audio processor and sample clock avoid
+the variable block delays observed when reusing a played processor on SV2 2.3.0.
+The per-job warmup still defaults to 15 seconds. The manifest and summary
+record `workerPID` and `workerReused`. Checkpoint reuse is separately marked
+by `reused`. Resume with the same host build and worker mode.
+
+Each profile accepts one request at a time via a local per-user mailbox.
+Use `sv2cli --profile NAME worker start` to isolate another profile. A busy
+worker rejects competing requests. Stop it when done to release resources.
+A timeout, cancellation during native processing or a failed worker-side
+check retires the session. A crash never triggers a retry of that request.
+After worker exit, later invocations default to disposable workers. Use
+`--cold` to bypass an active session without affecting it. The external
+command backend always runs independently. Older ABI 1 hosts support cold
+renders only. Update the configured host DLL before starting a session.
+
+## Audio output
 
 The plugin exposes multiple output channels. The first stereo pair is the master bus; extra track buses are not averaged into it. Stem jobs render each selected track on its own. Existing gain, pan, mute and effects are honored. Explicit track selection removes unrelated solo flags; whole-project rendering retains the original solo/mute state. Stem export uses the track's gain/pan/effects; use an edit recipe to bypass them if desired.
 
