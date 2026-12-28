@@ -14,6 +14,23 @@ Offline `--note` counts from zero within each group. To address one note, also g
 
 ## Which sound does a note use?
 
+To check 重 in 重逢 on track T, include the neighboring note.
+
+```sh
+sv2cli notes song.svp --track T --lyric 重 --context 1 --pronunciation
+```
+
+If the track starts with 重逢 and neither note has a phoneme override, these columns show the dictionary estimate for each character.
+
+| lyrics | phonemes | reading | readingSource | match |
+|---|---|---|---|---|
+| 重 | | chong | estimate | true |
+| 逢 | | feng | estimate | false |
+
+Only 重 matched the search. The next row gives the context. Use a live query to check Studio's pronunciation.
+
+### Pronunciation fields
+
 | Field | Meaning |
 |---|---|
 | `lyrics` | Text stored on the note, including typed pinyin or continuation markers |
@@ -28,7 +45,7 @@ The optional `reading` extra estimates Mandarin for single Han characters in a c
 sv2cli live call --session studio --method notes.pronunciation --args '{"track":2,"group":1}' --lyric 重 --pronunciation
 ```
 
-Live `--note` uses Studio's one-based note index. With `ready: false` the bridge has no reliable note-to-phoneme mapping yet. See the [live API](live.md) for setup.
+Live track, group and note indices start at 1. With `ready: false` the bridge has no reliable note-to-phoneme mapping yet. See the [live API](live.md) for setup.
 
 ## Choosing JSON fields
 

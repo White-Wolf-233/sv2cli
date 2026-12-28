@@ -1,53 +1,43 @@
 # sv2cli
 
-[简体中文](README.zh-CN.md) · [Commands](docs/features.md) · [Edit recipes](docs/recipes.md) · [Agent skill](https://github.com/White-Wolf-233/sv2cli-skill)
+[简体中文](README.zh-CN.md) · [Download](https://github.com/White-Wolf-233/sv2cli/releases/latest) · [Commands](docs/features.md) · [Edit recipes](docs/recipes.md) · [Agent skill](https://github.com/White-Wolf-233/sv2cli-skill)
 
 Inspect and edit Synthesizer V Studio 2 projects from the command line. Render vocal tracks with your installed VST3 instrument. Every command returns JSON for scripts and agents.
 
-Suppose the tenor sings 重逢 and you want to check the first syllable. Find 重 and include the neighboring notes.
+## Download and install
+
+[sv2cli 1.0.0 release](https://github.com/White-Wolf-233/sv2cli/releases/tag/v1.0.0) · [Python wheel](https://github.com/White-Wolf-233/sv2cli/releases/download/v1.0.0/sv2cli-1.0.0-py3-none-any.whl) · [Windows x64 render host](https://github.com/White-Wolf-233/sv2cli/releases/download/v1.0.0/sv2cli-host-1.0.0-windows-x64.zip)
+
+Use Python 3.10 or newer. Download the `.whl` file and run this command in the download directory.
 
 ```sh
-sv2cli notes song.svp --track T --lyric 重 --context 1 --pronunciation
+python -m pip install "./sv2cli-1.0.0-py3-none-any.whl[render,midi,reading]"
 ```
 
-For a two-note phrase at the start of the track, the result might look like this.
+For project inspection and editing alone, omit `[render,midi,reading]`. To render on Windows, extract the host and set `SV2CLI_NATIVE_HOST` to the full path of `sv2cli_transport.dll`. Install the SynthV VST3 instrument, activate a voice and run `sv2cli doctor` to check your [environment](docs/environments.md).
 
-```json
-{"columns":["track","group","note","bar","beat","lyrics","phonemes","reading","readingSource","match"],"rows":[[1,0,0,1,1.0,"重","","chong","estimate",true],[1,0,1,1,2.0,"逢","","feng","estimate",false]],"total":2}
-```
-
-The first row matched the search. Both `phonemes` fields are empty, so Studio chooses the pronunciation. The Mandarin dictionary suggests `chong` in this phrase. To check what the engine computed, [query Studio](#query-studio).
-
-## Install
-
-[Download v1.0.0](https://github.com/White-Wolf-233/sv2cli/releases/tag/v1.0.0) for the Python wheel, source package and Windows x64 host. If you install the wheel, extract the host separately for rendering and set `SV2CLI_NATIVE_HOST` to the full path of `sv2cli_transport.dll`.
-
-Python 3.10 or newer is enough to read and write SVP files. Run `python -m pip install .` in the checkout for just those tools. To include rendering, MIDI and Mandarin readings, run the following commands.
+<details>
+<summary>Install from source</summary>
 
 ```sh
 git clone https://github.com/White-Wolf-233/sv2cli.git
 cd sv2cli
 python -m pip install -e ".[render,midi,reading]"
-sv2cli doctor --select packagePath,pluginExists,nativeHost,renderReadyToAttempt
 ```
 
-The repository includes a [Windows x64 host](native/README.md). Rendering requires the SynthV instrument plugin and an activated voice. See [environment setup](docs/environments.md) for custom paths and other platforms.
+The repository includes the [Windows x64 render host](native/README.md).
 
-## Ask for a smaller result
+</details>
+
+## Basic usage
+
+Replace `song.svp` with your project path. The first two commands inspect and validate the project. The third renders a mix.
 
 ```sh
-sv2cli inspect song.svp --select tracks.name,tracks.notes
-sv2cli notes song.svp --track T --group 0 --note 12 --pronunciation
-sv2cli notes song.svp --track "#1" --start bar:8 --end bar:10 --fields bar,beat,lyrics,phonemes,attr.dF0VbrMod --table
-sv2cli recipe-schema --op notes.update --compact
+sv2cli inspect song.svp
+sv2cli validate song.svp
+sv2cli render song.svp -o mix.wav --summary
 ```
-
-- `--select` picks JSON fields, including fields on each item in an array. It only changes stdout. Reports written to disk keep their full contents.
-- `--fields` chooses note columns in order. `--table` prints column names once. Page through longer results with `--limit 20 --offset 20`.
-- Tracks start at `#1`. Offline groups and notes within a group start at 0. Request `referenceID,uuid` to locate one occurrence of a repeated phrase.
-- Positions accept bars and beats (`bar:8:2`), quarter notes (`q:12.5`) and seconds (`s:10`). The third command includes notes overlapping bars 8 and 9.
-
-See [queries and fields](docs/queries.md) for pronunciation sources, language, singer and saved note attributes.
 
 ## Change a voice
 
@@ -78,14 +68,18 @@ sv2cli worker stop
 
 Each job gets a fresh processor and playhead. Check `sv2cli worker status` or bypass the session with `render --cold`. Stems share a time origin. The track names, paths and checks are in `stems/manifest.json`. After an interruption, check `sv2cli job-status stems` and repeat the original command with the same worker mode and `--resume`.
 
-## Query Studio
-
-Open a project in Studio. Run `sv2cli live install --session studio`, rescan scripts and start **sv2cli bridge**. This command reads the first note of the first group on the first track.
+## Ask for a smaller result
 
 ```sh
-sv2cli live call --session studio --method notes.pronunciation --note 1 --pronunciation
+sv2cli inspect song.svp --select tracks.name,tracks.notes
+sv2cli notes song.svp --track "#1" --start bar:8 --end bar:10 --fields bar,beat,lyrics,phonemes,attr.dF0VbrMod --table
 ```
 
-Live track, group and note indices start at 1. The `computed` column contains Studio's phonemes. If `ready` is false, wait for Studio to finish computing the group before querying again.
+- `--select` picks JSON fields, including fields on each item in an array. It only changes stdout. Reports written to disk keep their full contents.
+- `--fields` chooses note columns in order. `--table` prints column names once. Page through longer results with `--limit 20 --offset 20`.
+- Tracks start at `#1`. Offline groups and notes within a group start at 0. Request `referenceID,uuid` to locate one occurrence of a repeated phrase.
+- Positions accept bars and beats (`bar:8:2`), quarter notes (`q:12.5`) and seconds (`s:10`). The second command includes notes overlapping bars 8 and 9.
+
+See [queries and fields](docs/queries.md) for pronunciation sources, language, singer and saved note attributes.
 
 [Rendering and recovery](docs/rendering.md) · [Timing](docs/timing.md) · [Stem alignment](docs/wave-align.md) · [Live API](docs/live.md) · [Validation](docs/validation.md)
